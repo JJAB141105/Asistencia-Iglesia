@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, Modal, TextInput, Button, Alert } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, Modal, TextInput, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { Picker } from '@react-native-picker/picker';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import db from '../database/database';
 
@@ -8,6 +9,10 @@ export default function MembersScreen() {
   const [miembros, setMiembros] = useState([]);
   const [modalVisible, setModalVisible] = useState(false);
   const [modalVisible_2, setModalVisible_2 ] = useState(false);
+  
+  // NUEVO ESTADO: Para controlar el Modal de Detalles y guardar la información del miembro tocado
+  const [modalVisible_Detalles, setModalVisible_Detalles] = useState(false);
+  const [miembroSeleccionado, setMiembroSeleccionado] = useState([]);
 
   // Estados para el formulario
   const [nombre, setNombre] = useState('');
@@ -28,7 +33,6 @@ export default function MembersScreen() {
     setMiembros(todos);
   };
 
-  // Cargar miembros al montar el componente
   useEffect(() => { cargarMiembros(); }, []);
 
   const registrarMiembro = async () => {
@@ -37,12 +41,9 @@ export default function MembersScreen() {
       return;
     }
 
-    // 1. Calcular Edad
     const hoy = new Date();
     let edad = hoy.getFullYear() - fechaNacimiento.getFullYear();
     
-    // 2. Calcular Categoría (ID) según tu tabla 'categorias'
-    // 1:Niños (0-12), 2:Adolescentes (13-17), 3:Jóvenes (18-35), 4:Adultos (36+)
     let id_categoria = 4; 
     if (edad <= 35) id_categoria = 3;
     else if (edad <= 17) id_categoria = 2;
@@ -57,10 +58,8 @@ export default function MembersScreen() {
       
       Alert.alert("Éxito", "Miembro registrado correctamente");
       setModalVisible(false);
-      // Limpiar campos
-      setNombre(''); setApellido(''); setTelefono('');
-      cargarMiembros(); // Recargar lista
-      console.log('Miembro registrado: ', { nombre, apellido, fechaNacimiento, edad, id_categoria, telefono });
+      setNombre(''); setApellido(''); setTelefono(''); setFechaNacimiento(new Date());
+      cargarMiembros(); 
     } catch (error) {
       console.error(error);
     }
@@ -72,19 +71,14 @@ export default function MembersScreen() {
       return;
     }
 
-    // 1. Calcular Edad
     const hoy = new Date();
     let edad = hoy.getFullYear() - fechaNacimiento.getFullYear();
-    
-    // Obtenemos la diferencia de meses
     const diferenciaMeses = hoy.getMonth() - fechaNacimiento.getMonth();
 
     if (diferenciaMeses < 0 || (diferenciaMeses === 0 && hoy.getDate() < fechaNacimiento.getDate())) {
         edad--;
     }
     
-    // 2. Calcular Categoría (ID) según tu tabla 'categorias'
-    // 1:Niños (0-12), 2:Adolescentes (13-17), 3:Jóvenes (18-35), 4:Adultos (36+)
     let id_categoria = 4; 
     if (edad <= 35) id_categoria = 3;
     else if (edad <= 17) id_categoria = 2;
@@ -100,14 +94,24 @@ export default function MembersScreen() {
 
       Alert.alert("Exito", "Miembro actualizado correctamente.");
       setModalVisible_2(false);
-      // Limpiar campos
-      setNombre(''); setApellido(''); setTelefono(''); setCondicion('1')
-      cargarMiembros(); // Recargar lista
-      console.log('Miembro actualizado: ', { nombre, apellido, fechaNacimiento, edad, id_categoria, telefono });
+      setNombre(''); setApellido(''); setTelefono(''); setCondicion(1); setFechaNacimiento(new Date());
+      cargarMiembros(); 
     } catch (error) {
       console.error(error);
     }
   }
+
+  // Función para abrir el modal de edición desde el modal de detalles
+  const abrirEdicion = () => {
+    setSelectedMemberId(miembroSeleccionado.id);
+    setNombre(miembroSeleccionado.nombre);
+    setApellido(miembroSeleccionado.apellido);
+    setTelefono(miembroSeleccionado.telefono || '');
+    setFechaNacimiento(new Date(miembroSeleccionado.fecha_nacimiento));
+    setCondicion(miembroSeleccionado.id_condicion);
+    
+    setModalVisible_2(true); // Abrimos edición
+  };
 
   return (
     <View style={styles.container}>
@@ -115,50 +119,35 @@ export default function MembersScreen() {
         data={miembros}
         keyExtractor={(item) => item.id.toString()}
         renderItem={({ item }) => (
-          <View style={styles.card} 
-            onTouchStart={() => {
-              setSelectedMemberId(item.id);
-              setNombre(item.nombre);
-              setApellido(item.apellido);
-              setTelefono(item.telefono);
-              setFechaNacimiento(new Date(item.fecha_nacimiento));
-              setCondicion(item.id_condicion);
-              setModalVisible_2(true);
+          // Cambiamos View por TouchableOpacity y onTouchStart por onPress
+          <TouchableOpacity style={styles.card} 
+            onPress={() => {
+              setMiembroSeleccionado(item); // Guardamos toda la info del miembro
+              setModalVisible_Detalles(true); // Mostramos el modal de detalles
             }}
           >
             <Text style={styles.name}>{item.nombre} {item.apellido} ({item.edad} años) - {item.categoria_nombre}</Text>
             <Text style={styles.status}>{item.condicion_nombre}</Text>
-          </View>
+          </TouchableOpacity>
         )}
         ListEmptyComponent={<Text style={styles.empty}>No hay miembros registrados.</Text>}
       />
 
-      {/* MODAL DE REGISTRO */}
+      {/* MODAL 1: REGISTRO */}
       <Modal visible={modalVisible} animationType='slide' transparent={true}>
+        {/* ... (Tu código del modal de registro sigue igual) ... */}
         <View style={styles.modalCentered}>
           <View style={styles.modalView}>
             <Text style={styles.modalTitle}>Nuevo Miembro</Text>
-            
             <TextInput placeholder="Nombre" style={styles.input} value={nombre} onChangeText={setNombre} />
             <TextInput placeholder="Apellido" style={styles.input} value={apellido} onChangeText={setApellido} />
             <TextInput placeholder="Teléfono" style={styles.input} value={telefono} onChangeText={setTelefono} keyboardType="phone-pad" />
-
             <TouchableOpacity style={styles.dateBtn} onPress={() => setShowDatePicker(true)}>
               <Text>Fecha Nac: {fechaNacimiento.toLocaleDateString()}</Text>
             </TouchableOpacity>
-
             {showDatePicker && (
-              <DateTimePicker
-                value={fechaNacimiento}
-                mode="date"
-                display="default"
-                onChange={(event, date) => {
-                  setShowDatePicker(false);
-                  if (date) setFechaNacimiento(date);
-                }}
-              />
+              <DateTimePicker value={fechaNacimiento} mode="date" display="default" onChange={(e, date) => { setShowDatePicker(false); if (date) setFechaNacimiento(date); }} />
             )}
-
             <View style={{ flexDirection: 'row', marginTop: 20 }}>
               <TouchableOpacity style={styles.cancelBtn} onPress={() => setModalVisible(false)}>
                 <Text style={styles.cancelBtnText}>Cancelar</Text>
@@ -172,33 +161,60 @@ export default function MembersScreen() {
         </View>
       </Modal>
 
-      {/* MODAL 2 DE ACTUALIZACION */}
-      <Modal visible={modalVisible_2} animationType='slide' transparent={true}>
+      {/* MODAL 2: VER DETALLES */}
+      <Modal visible={modalVisible_Detalles} animationType='fade' transparent={true}>
         <View style={styles.modalCentered}>
+          <View style={styles.modalView}>
+            <Text style={styles.modalTitle}>Detalles del Miembro</Text>
+            
+            {miembroSeleccionado && (
+              <View style={styles.detailsContainer}>
+                <Text style={styles.detailText}><Text style={styles.boldText}>Nombre:</Text> {miembroSeleccionado.nombre}</Text>
+                <Text style={styles.detailText}><Text style={styles.boldText}>Apellido:</Text> {miembroSeleccionado.apellido}</Text>
+                <Text style={styles.detailText}><Text style={styles.boldText}>Edad:</Text> {miembroSeleccionado.edad} años</Text>
+                <Text style={styles.detailText}><Text style={styles.boldText}>Fecha Nac.:</Text> {miembroSeleccionado.fecha_nacimiento}</Text>
+                <Text style={styles.detailText}><Text style={styles.boldText}>Categoría:</Text> {miembroSeleccionado.categoria_nombre}</Text>
+                <Text style={styles.detailText}><Text style={styles.boldText}>Teléfono:</Text> {miembroSeleccionado.telefono || 'No registrado'}</Text>
+                <Text style={styles.detailText}><Text style={styles.boldText}>Estado:</Text> {miembroSeleccionado.condicion_nombre}</Text>
+                <Text style={styles.detailText}><Text style={styles.boldText}>Registrado el:</Text> {miembroSeleccionado.fecha_ingreso}</Text>
+              </View>
+            )}
+
+            <View style={{ flexDirection: 'row', marginTop: 20, justifyContent: 'space-between', width: '100%' }}>
+              <TouchableOpacity style={styles.cancelBtn} onPress={() => setModalVisible_Detalles(false)}>
+                <Text style={styles.cancelBtnText}>Cerrar</Text>
+              </TouchableOpacity>
+              <View style={{ width: 20 }} />
+              <TouchableOpacity style={styles.saveBtn} onPress={abrirEdicion}>
+                <Ionicons name="pencil" size={18} color="white" />
+                <Text style={[styles.saveBtnText, {marginLeft: 5}]}>Editar</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* MODAL 3: ACTUALIZACION */}
+      <Modal visible={modalVisible_2} animationType='fade' transparent={true}>
+         <View style={styles.modalCentered}>
           <View style={styles.modalView}>
             <Text style={styles.modalTitle}>Editar Miembro</Text>
             <TextInput placeholder="Nombre" style={styles.input} value={nombre} onChangeText={setNombre} />
             <TextInput placeholder="Apellido" style={styles.input} value={apellido} onChangeText={setApellido} />
             <TextInput placeholder="Teléfono" style={styles.input} value={telefono} onChangeText={setTelefono} keyboardType="phone-pad" />
-
+            <Picker selectedValue={condicion} onValueChange={(itemValue) => setCondicion(itemValue)} style={styles.picker} >
+              <Picker.Item label="Activo" value="1" />
+              <Picker.Item label="Pasivo" value="2" />
+              <Picker.Item label="Crítico" value="3" />
+            </Picker>
             <TouchableOpacity style={styles.dateBtn} onPress={() => setShowDatePicker(true)}>
               <Text>Fecha Nac: {fechaNacimiento.toLocaleDateString()}</Text>
             </TouchableOpacity>
-
             {showDatePicker && (
-              <DateTimePicker
-                value={fechaNacimiento}
-                mode="date"
-                display="default"
-                onChange={(event, date) => {
-                  setShowDatePicker(false);
-                  if (date) setFechaNacimiento(date);
-                }}
-              />
+              <DateTimePicker value={fechaNacimiento} mode="date" display="default" onChange={(e, date) => { setShowDatePicker(false); if (date) setFechaNacimiento(date); }} />
             )}
-
             <View style={{ flexDirection: 'row', marginTop: 20 }}>
-              <TouchableOpacity style={styles.cancelBtn} onPress={() => setModalVisible_2(false)}>
+              <TouchableOpacity style={styles.cancelBtn} onPress={() => { setModalVisible_2(false); setNombre(''); setApellido(''); setTelefono(''); setFechaNacimiento(new Date()); setCondicion(1); }}>
                 <Text style={styles.cancelBtnText}>Cancelar</Text>
               </TouchableOpacity>
               <View style={{ width: 20 }} />
@@ -218,107 +234,23 @@ export default function MembersScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { 
-    flex: 1, 
-    backgroundColor: '#f5f5f5' 
-  },
-
-  card: { 
-    backgroundColor: 'white', 
-    padding: 15, 
-    margin: 10, 
-    borderRadius: 10, 
-    elevation: 3 
-  },
-
-  name: { 
-    fontSize: 16, 
-    fontWeight: 'bold' 
-  },
-  status: { 
-    color: '#2196F3', 
-    fontWeight: 'bold' 
-  },
-
-  fab: { 
-    position: 'absolute', 
-    right: 20, bottom: 20, 
-    backgroundColor: '#2196F3', 
-    width: 60, 
-    height: 60, 
-    borderRadius: 30, 
-    justifyContent: 'center', 
-    alignItems: 'center' 
-  },
-
-  modalCentered: { 
-    flex: 1, 
-    justifyContent: 'center', 
-    alignItems: 'center', 
-    backgroundColor: 'rgba(0,0,0,0.5)' 
-  },
-
-  modalView: { 
-    width: '85%', 
-    backgroundColor: 'white', 
-    borderRadius: 20, 
-    padding: 25, 
-    alignItems: 'center', 
-    elevation: 5 
-  },
-
-  modalTitle: { 
-    fontSize: 20, 
-    fontWeight: 'bold', 
-    marginBottom: 15 
-  },
-
-  input: { 
-    width: '100%', 
-    borderBottomWidth: 1, 
-    borderColor: '#ccc', 
-    marginBottom: 15, 
-    padding: 8 
-  },
-
-  dateBtn: { 
-    padding: 10, 
-    backgroundColor: '#eee', 
-    borderRadius: 5, 
-    width: '100%', 
-    alignItems: 'center' 
-  },
-
-  empty: { 
-    textAlign: 'center', 
-    marginTop: 50, 
-    color: 'gray' 
-  },
-  
-  cancelBtn: {
-    backgroundColor: 'red',
-    borderRadius: 12,
-    paddingVertical: 10,
-    paddingHorizontal: 25,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cancelBtnText: {
-    color: 'white',
-    fontWeight: 'bold',
-    fontSize: 16,
-  },
-  saveBtn: {
-    backgroundColor: '#2196F3',
-    borderRadius: 12,
-    paddingVertical: 10,
-    paddingHorizontal: 25,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  saveBtnText: {
-    color: 'white',
-    fontWeight: 'bold',
-    fontSize: 16,
-    },
+  container: { flex: 1, backgroundColor: '#f5f5f5' },
+  card: { backgroundColor: 'white', padding: 15, margin: 10, borderRadius: 10, elevation: 3 },
+  name: { fontSize: 16, fontWeight: 'bold' },
+  status: { color: '#2196F3', fontWeight: 'bold', marginTop: 5 },
+  fab: { position: 'absolute', right: 20, bottom: 20, backgroundColor: '#2196F3', width: 60, height: 60, borderRadius: 30, justifyContent: 'center', alignItems: 'center' },
+  modalCentered: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: 'rgba(0,0,0,0.5)' },
+  modalView: { width: '90%', backgroundColor: 'white', borderRadius: 20, padding: 25, alignItems: 'center', elevation: 5 },
+  modalTitle: { fontSize: 20, fontWeight: 'bold', marginBottom: 15 },
+  input: { width: '100%', borderBottomWidth: 1, borderColor: '#ccc', marginBottom: 15, padding: 8 },
+  picker: { height: 50, width: '100%', backgroundColor: 'gray', marginBottom: 15 },
+  dateBtn: { padding: 10, backgroundColor: '#eee', borderRadius: 5, width: '100%', alignItems: 'center' },
+  empty: { textAlign: 'center', marginTop: 50, color: 'gray' },
+  cancelBtn: { backgroundColor: 'red', borderRadius: 12, paddingVertical: 10, paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center', flex: 1 },
+  cancelBtnText: { color: 'white', fontWeight: 'bold', fontSize: 16 },
+  saveBtn: { backgroundColor: '#2196F3', borderRadius: 12, paddingVertical: 10, paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center', flex: 1, flexDirection: 'row' },
+  saveBtnText: { color: 'white', fontWeight: 'bold', fontSize: 16 },
+  detailsContainer: { width: '100%', marginBottom: 15, padding: 8 },
+  detailText: { fontSize: 14, color: '#525252', marginBottom: 12, borderBottomWidth: 1, borderBottomColor: '#f0f0f0', paddingBottom: 8 },
+  boldText: { fontWeight: 'bold', color: '#333' }
 });
