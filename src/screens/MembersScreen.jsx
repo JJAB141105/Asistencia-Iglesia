@@ -43,11 +43,16 @@ export default function MembersScreen() {
 
     const hoy = new Date();
     let edad = hoy.getFullYear() - fechaNacimiento.getFullYear();
+    const diferenciaMeses = hoy.getMonth() - fechaNacimiento.getMonth();
+    
+    if (diferenciaMeses < 0 || (diferenciaMeses === 0 && hoy.getDate() < fechaNacimiento.getDate())) {
+        edad--;
+    }
     
     let id_categoria = 4; 
     if (edad <= 35) id_categoria = 3;
-    else if (edad <= 17) id_categoria = 2;
-    else if (edad <= 12) id_categoria = 1;
+    if (edad <= 17) id_categoria = 2;
+    if (edad <= 12) id_categoria = 1;
 
     try {
       await db.runAsync(`
@@ -81,8 +86,8 @@ export default function MembersScreen() {
     
     let id_categoria = 4; 
     if (edad <= 35) id_categoria = 3;
-    else if (edad <= 17) id_categoria = 2;
-    else if (edad <= 12) id_categoria = 1;
+    if (edad <= 17) id_categoria = 2;
+    if (edad <= 12) id_categoria = 1;
 
     try {
       await db.runAsync(`
@@ -94,6 +99,7 @@ export default function MembersScreen() {
 
       Alert.alert("Exito", "Miembro actualizado correctamente.");
       setModalVisible_2(false);
+      setModalVisible_Detalles(false);
       setNombre(''); setApellido(''); setTelefono(''); setCondicion(1); setFechaNacimiento(new Date());
       cargarMiembros(); 
     } catch (error) {
@@ -243,7 +249,7 @@ const styles = StyleSheet.create({
   modalView: { width: '90%', backgroundColor: 'white', borderRadius: 20, padding: 25, alignItems: 'center', elevation: 5 },
   modalTitle: { fontSize: 20, fontWeight: 'bold', marginBottom: 15 },
   input: { width: '100%', borderBottomWidth: 1, borderColor: '#ccc', marginBottom: 15, padding: 8 },
-  picker: { height: 50, width: '100%', backgroundColor: 'gray', marginBottom: 15 },
+  picker: { height: 50, width: '100%', backgroundColor: '#eee', padding: 10, marginBottom: 15 },
   dateBtn: { padding: 10, backgroundColor: '#eee', borderRadius: 5, width: '100%', alignItems: 'center' },
   empty: { textAlign: 'center', marginTop: 50, color: 'gray' },
   cancelBtn: { backgroundColor: 'red', borderRadius: 12, paddingVertical: 10, paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center', flex: 1 },
