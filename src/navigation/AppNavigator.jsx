@@ -20,7 +20,7 @@ export default function AppNavigator() {
               iconName = focused ? "home" : "home-outline";
             } else if (route.name === "Miembros") {
               iconName = focused ? "people" : "people-outline";
-            } else if (route.name === "Asistencia") {
+            } else if (route.name === "Actividades") {
               iconName = focused
                 ? "checkmark-circle"
                 : "checkmark-circle-outline";
@@ -33,7 +33,7 @@ export default function AppNavigator() {
       >
         <Tab.Screen name="Inicio" component={HomeScreen} />
         <Tab.Screen name="Miembros" component={MembersScreen} />
-        <Tab.Screen name="Asistencia" component={AttendanceScreen} />
+        <Tab.Screen name="Actividades" component={AttendanceScreen} />
       </Tab.Navigator>
     </NavigationContainer>
   );

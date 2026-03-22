@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, Modal, TextInput, Alert, ScrollView } from 'react-native';
+import React, { useState, useCallback, useMemo } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
+import { View, Text, StyleSheet, FlatList, SectionList, TouchableOpacity, Modal, TextInput, Alert, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import db from '../database/database';
@@ -23,8 +24,13 @@ export default function AttendanceScreen() {
   const [idEditando, setIdEditando] = useState(null);
   const [descripcion, setDescripcion] = useState('');
   const [fecha, setFecha] = useState(new Date());
+  const [hora, setHora] = useState(new Date());
   const [showDatePicker, setShowDatePicker] = useState(false);
-  const [categoriaSel, setCategoriaSel] = useState(4); // Categoría Responsable
+  const [showTimePicker, setShowTimePicker] = useState(false);
+  const [categoriaSel, setCategoriaSel] = useState(4); 
+
+  // Filtros Pantalla Principal
+  const [filtroCategoriaActividad, setFiltroCategoriaActividad] = useState('todas');
 
   // Estados Detalles de Actividad
   const [actividadSeleccionada, setActividadSeleccionada] = useState(null);
@@ -32,7 +38,8 @@ export default function AttendanceScreen() {
 
   // Estados Pasar Lista
   const [listaMiembros, setListaMiembros] = useState([]);
-  const [filtroCategoria, setFiltroCategoria] = useState(4); // Empieza mostrando Adultos
+  const [filtroCategoriaLista, setFiltroCategoriaLista] = useState(4); 
+  const [busquedaMiembro, setBusquedaMiembro] = useState(''); // Nuevo estado de búsqueda
 
   const cargarActividades = async () => {
     try {
@@ -40,7 +47,7 @@ export default function AttendanceScreen() {
         SELECT a.*, c.nombre as responsable 
         FROM actividades a 
         JOIN categorias c ON a.id_categoria = c.id 
-        ORDER BY a.fecha DESC, a.id DESC
+        ORDER BY a.fecha DESC, a.hora DESC
       `);
       setActividades(todas);
     } catch (error) {
@@ -48,27 +55,69 @@ export default function AttendanceScreen() {
     }
   };
 
-  useEffect(() => { cargarActividades(); }, []);
+  useFocusEffect(
+      useCallback(() => {
+        cargarActividades();
+      }, []))
 
-  // --- 1. CRUD DE ACTIVIDADES ---
+  // --- 1. LÓGICA DE AGRUPACIÓN Y ESTADO DE ACTIVIDADES ---
+  
+  // Determina si la actividad ya pasó o está pendiente
+  const getEstatusActividad = (fechaStr, horaStr) => {
+    const fechaActividad = new Date(`${fechaStr}T${horaStr}`);
+    const ahora = new Date();
+    return fechaActividad > ahora ? 'Pendiente' : 'Realizada';
+  };
+
+  // Filtra y agrupa las actividades por Mes para el SectionList
+  const actividadesAgrupadas = useMemo(() => {
+    let filtradas = actividades;
+    if (filtroCategoriaActividad !== 'todas') {
+      filtradas = actividades.filter(a => a.id_categoria === filtroCategoriaActividad);
+    }
+
+    const grupos = filtradas.reduce((acc, act) => {
+      // Creamos la cabecera del mes (Ej: "Marzo 2026")
+      const [year, month] = act.fecha.split('-');
+      const dateObj = new Date(year, month - 1);
+      const nombreMes = dateObj.toLocaleString('es-ES', { month: 'long', year: 'numeric' });
+      const mesCapitalizado = nombreMes.charAt(0).toUpperCase() + nombreMes.slice(1);
+
+      if (!acc[mesCapitalizado]) acc[mesCapitalizado] = [];
+      acc[mesCapitalizado].push(act);
+      return acc;
+    }, {});
+
+    return Object.keys(grupos).map(key => ({
+      title: key,
+      data: grupos[key]
+    }));
+  }, [actividades, filtroCategoriaActividad]);
+
+
+  // --- 2. CRUD DE ACTIVIDADES ---
   const guardarActividad = async () => {
     if (!descripcion) return Alert.alert("Aviso", "Ingresa una descripción");
-    const horaActual = new Date().toTimeString().split(' ')[0];
+    
+    // Formatear para SQLite (Aseguramos ceros a la izquierda)
     const fechaSql = fecha.toISOString().split('T')[0];
+    const horasStr = hora.getHours().toString().padStart(2, '0');
+    const minStr = hora.getMinutes().toString().padStart(2, '0');
+    const horaSql = `${horasStr}:${minStr}:00`;
 
     try {
       if (idEditando) {
-        await db.runAsync(`UPDATE actividades SET id_categoria=?, fecha=?, descripcion=? WHERE id=?`, 
-          [categoriaSel, fechaSql, descripcion, idEditando]);
+        await db.runAsync(`UPDATE actividades SET id_categoria=?, fecha=?, hora=?, descripcion=? WHERE id=?`, 
+          [categoriaSel, fechaSql, horaSql, descripcion, idEditando]);
         Alert.alert("Éxito", "Actividad actualizada");
       } else {
         await db.runAsync(`INSERT INTO actividades (id_categoria, fecha, hora, descripcion) VALUES (?, ?, ?, ?)`, 
-          [categoriaSel, fechaSql, horaActual, descripcion]);
+          [categoriaSel, fechaSql, horaSql, descripcion]);
         Alert.alert("Éxito", "Actividad creada");
       }
       setModalFormActividad(false);
       cargarActividades();
-      if(idEditando) setModalDetalles(false); // Cierra detalles si venía de ahí
+      if(idEditando) setModalDetalles(false); 
     } catch (error) { console.error(error); }
   };
 
@@ -85,23 +134,27 @@ export default function AttendanceScreen() {
   };
 
   const abrirCrear = () => {
-    setIdEditando(null); setDescripcion(''); setFecha(new Date()); setCategoriaSel(4);
+    setIdEditando(null); setDescripcion(''); setFecha(new Date()); setHora(new Date()); setCategoriaSel(4);
     setModalFormActividad(true);
   };
 
   const abrirEditar = () => {
     setIdEditando(actividadSeleccionada.id);
     setDescripcion(actividadSeleccionada.descripcion);
-    setFecha(new Date(actividadSeleccionada.fecha));
+    setFecha(new Date(`${actividadSeleccionada.fecha}T12:00:00`)); // Fix zona horaria
+    
+    const [h, m] = actividadSeleccionada.hora.split(':');
+    const dateHora = new Date();
+    dateHora.setHours(h, m, 0);
+    setHora(dateHora);
+    
     setCategoriaSel(actividadSeleccionada.id_categoria);
     setModalFormActividad(true);
   };
 
-  // --- 2. RESUMEN DE ACTIVIDAD (DETALLES) ---
+  // --- 3. RESUMEN DE ACTIVIDAD ---
   const abrirDetalles = async (actividad) => {
     setActividadSeleccionada(actividad);
-    
-    // Calculamos las estadísticas leyendo todos los miembros y la asistencia de esta actividad
     try {
       const miembros = await db.getAllAsync('SELECT id, id_categoria FROM miembros');
       const asistencias = await db.getAllAsync('SELECT id_miembro, asistio FROM asistencias WHERE id_actividad = ?', [actividad.id]);
@@ -125,10 +178,9 @@ export default function AttendanceScreen() {
     } catch (error) { console.error(error); }
   };
 
-  // --- 3. PASAR LISTA COMPLETA ---
+  // --- 4. PASAR LISTA COMPLETA ---
   const abrirPasarLista = async () => {
     try {
-      // Traemos TODOS los miembros de TODAS las categorías
       const miembros = await db.getAllAsync(`
         SELECT m.id as id_miembro, m.nombre, m.apellido, m.id_categoria,
                MAX(COALESCE(asist.asistio, 0)) as asistio
@@ -140,6 +192,7 @@ export default function AttendanceScreen() {
 
       const listaFormateada = miembros.map(m => ({ ...m, asistio: m.asistio === 1 }));
       setListaMiembros(listaFormateada);
+      setBusquedaMiembro(''); // Limpiamos buscador al abrir
       setModalDetalles(false); 
       setModalAsistencia(true); 
     } catch (error) { console.error(error); }
@@ -164,30 +217,77 @@ export default function AttendanceScreen() {
           [m.id_miembro, actividadSeleccionada.id, horaActual, m.asistio ? 1 : 0]
         );
       }
-      Alert.alert("Listo", "Asistencia guardada");
+      Alert.alert("Listo", "Asistencia guardada exitosamente");
       setModalAsistencia(false);
+      setModalDetalles(false);
+      cargarActividades(); 
     } catch (error) { console.error(error); }
   };
 
-  // Miembros filtrados para la vista actual (el estado listaMiembros guarda a TODOS)
-  const miembrosMostrados = listaMiembros.filter(m => m.id_categoria === filtroCategoria);
+  // Filtrado de miembros en la lista (Categoría + Buscador)
+  const miembrosMostrados = listaMiembros.filter(m => {
+    const coincideCategoria = m.id_categoria === filtroCategoriaLista;
+    const nombreCompleto = `${m.nombre} ${m.apellido}`.toLowerCase();
+    const coincideBusqueda = nombreCompleto.includes(busquedaMiembro.toLowerCase());
+    return coincideCategoria && coincideBusqueda;
+  });
 
   return (
     <View style={styles.container}>
-      {/* 1. LISTA DE ACTIVIDADES */}
-      <FlatList
-        data={actividades}
-        keyExtractor={(item) => item.id.toString()}
-        renderItem={({ item }) => (
-          <TouchableOpacity style={styles.card} onPress={() => abrirDetalles(item)}>
-            <View>
-              <Text style={styles.cardTitle}>{item.descripcion}</Text>
-              <Text style={styles.cardSub}>{item.fecha} • Org: {item.responsable}</Text>
-            </View>
-            <Ionicons name="stats-chart" size={24} color="#2196F3" />
+      
+      {/* 1. FILTROS PRINCIPALES DE ACTIVIDADES */}
+      <View style={styles.filterContainer}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          <TouchableOpacity 
+            style={[styles.filterChip, filtroCategoriaActividad === 'todas' && styles.filterChipActive]}
+            onPress={() => setFiltroCategoriaActividad('todas')}
+          >
+            <Text style={[styles.filterText, filtroCategoriaActividad === 'todas' && styles.filterTextActive]}>Todas</Text>
           </TouchableOpacity>
+          {categoriasG.map(cat => (
+            <TouchableOpacity 
+              key={'filtro_act_' + cat.id}
+              style={[styles.filterChip, filtroCategoriaActividad === cat.id && styles.filterChipActive]}
+              onPress={() => setFiltroCategoriaActividad(cat.id)}
+            >
+              <Text style={[styles.filterText, filtroCategoriaActividad === cat.id && styles.filterTextActive]}>
+                {cat.nombre}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      </View>
+
+      {/* 2. LISTA AGRUPADA DE ACTIVIDADES */}
+      <SectionList
+        sections={actividadesAgrupadas}
+        keyExtractor={(item) => item.id.toString()}
+        renderSectionHeader={({ section: { title } }) => (
+          <Text style={styles.sectionHeader}>{title}</Text>
         )}
-        ListEmptyComponent={<Text style={styles.empty}>No hay actividades registradas.</Text>}
+        renderItem={({ item }) => {
+          const estatus = getEstatusActividad(item.fecha, item.hora);
+          const isPendiente = estatus === 'Pendiente';
+
+          return (
+            <TouchableOpacity style={styles.card} onPress={() => abrirDetalles(item)}>
+              <View style={{flex: 1}}>
+                <Text style={styles.cardTitle}>{item.descripcion}</Text>
+                <Text style={styles.cardSub}>{item.fecha} a las {item.hora.slice(0,5)} • Org: {item.responsable}</Text>
+                
+                {/* Badge de Estatus */}
+                <View style={[styles.badge, isPendiente ? styles.badgePendiente : styles.badgeRealizada]}>
+                  <Text style={[styles.badgeText, isPendiente ? styles.badgeTextPendiente : styles.badgeTextRealizada]}>
+                    {estatus}
+                  </Text>
+                </View>
+
+              </View>
+              <Ionicons name="chevron-forward" size={24} color="#ccc" />
+            </TouchableOpacity>
+          )
+        }}
+        ListEmptyComponent={<Text style={styles.empty}>No hay actividades registradas en esta categoría.</Text>}
         contentContainerStyle={{ paddingBottom: 80 }}
       />
 
@@ -195,7 +295,7 @@ export default function AttendanceScreen() {
         <Ionicons name="add" size={30} color="white" />
       </TouchableOpacity>
 
-      {/* 2. MODAL DETALLES / RESUMEN */}
+      {/* --- MODAL DETALLES / RESUMEN --- */}
       <Modal visible={modalDetalles} animationType="slide" transparent={true}>
         <View style={styles.modalCentered}>
           <View style={styles.modalView}>
@@ -203,12 +303,12 @@ export default function AttendanceScreen() {
               <>
                 <Text style={styles.modalTitle}>Resumen de Actividad</Text>
                 <View style={{ width: '100%', marginBottom: 15 }}>
-                  <Text style={styles.detailText}>Descripción: {actividadSeleccionada.descripcion}</Text>
-                  <Text style={styles.detailText}>Fecha: {actividadSeleccionada.fecha}</Text>
-                  <Text style={styles.detailText}>Resp: {actividadSeleccionada.responsable}</Text>
+                  <Text style={styles.detailText}><Text style={{fontWeight: 'bold'}}>Actividad:</Text> {actividadSeleccionada.descripcion}</Text>
+                  <Text style={styles.detailText}><Text style={{fontWeight: 'bold'}}>Fecha:</Text> {actividadSeleccionada.fecha} a las {actividadSeleccionada.hora.slice(0,5)}</Text>
+                  <Text style={styles.detailText}><Text style={{fontWeight: 'bold'}}>Ministerio:</Text> {actividadSeleccionada.responsable}</Text>
                 </View>
 
-                <Text style={[styles.modalTitle, {fontSize: 16}]}>Asistencia hasta ahora:</Text>
+                <Text style={[styles.modalTitle, {fontSize: 16}]}>Asistencia Histórica:</Text>
                 <View style={{ width: '100%', marginBottom: 20 }}>
                   {estadisticas.map((est, i) => (
                     <View key={i} style={styles.statRow}>
@@ -233,7 +333,7 @@ export default function AttendanceScreen() {
                 </View>
 
                 <TouchableOpacity style={{marginTop: 15}} onPress={() => setModalDetalles(false)}>
-                  <Text style={{color: 'white', backgroundColor: '#2196F3', padding: 12, borderRadius: 10, fontWeight: 'bold'}}>Cerrar Resumen</Text>
+                  <Text style={{color: 'white', backgroundColor: '#757575', paddingVertical: 10, paddingHorizontal: 20, borderRadius: 10, fontWeight: 'bold'}}>Cerrar</Text>
                 </TouchableOpacity>
               </>
             )}
@@ -241,18 +341,34 @@ export default function AttendanceScreen() {
         </View>
       </Modal>
 
-      {/* 3. MODAL PASAR LISTA (PANTALLA COMPLETA) */}
+      {/* --- MODAL PASAR LISTA (PANTALLA COMPLETA) --- */}
       <Modal visible={modalAsistencia} animationType="slide">
         <View style={styles.attendanceContainer}>
           <View style={styles.header}>
             <TouchableOpacity onPress={() => {
               setModalAsistencia(false)
-              setModalDetalles(true)
+              setModalDetalles(true) // Regresa al detalle
             }}>
-              <Ionicons name="close" size={28} color="black" />
+              <Ionicons name="arrow-back" size={28} color="black" />
             </TouchableOpacity>
             <Text style={styles.headerTitle}>Pasar Lista</Text>
             <View style={{ width: 28 }} /> 
+          </View>
+
+          {/* Buscador de Miembros */}
+          <View style={styles.searchContainer}>
+            <Ionicons name="search" size={20} color="#888" style={{marginRight: 10}} />
+            <TextInput 
+              style={styles.searchInput}
+              placeholder="Buscar por nombre o apellido..."
+              value={busquedaMiembro}
+              onChangeText={setBusquedaMiembro}
+            />
+            {busquedaMiembro.length > 0 && (
+              <TouchableOpacity onPress={() => setBusquedaMiembro('')}>
+                <Ionicons name="close-circle" size={20} color="#888" />
+              </TouchableOpacity>
+            )}
           </View>
 
           {/* Filtros horizontales por categoría */}
@@ -260,11 +376,11 @@ export default function AttendanceScreen() {
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
               {categoriasG.map(cat => (
                 <TouchableOpacity 
-                  key={'filtro_' + cat.id} // <-- CORRECCIÓN AQUÍ
-                  style={[styles.filterChip, filtroCategoria === cat.id && styles.filterChipActive]}
-                  onPress={() => setFiltroCategoria(cat.id)}
+                  key={'filtro_lista_' + cat.id}
+                  style={[styles.filterChip, filtroCategoriaLista === cat.id && styles.filterChipActive]}
+                  onPress={() => setFiltroCategoriaLista(cat.id)}
                 >
-                  <Text style={[styles.filterText, filtroCategoria === cat.id && styles.filterTextActive]}>
+                  <Text style={[styles.filterText, filtroCategoriaLista === cat.id && styles.filterTextActive]}>
                     {cat.nombre}
                   </Text>
                 </TouchableOpacity>
@@ -285,18 +401,18 @@ export default function AttendanceScreen() {
                 )}
               </TouchableOpacity>
             )}
-            ListEmptyComponent={<Text style={styles.empty}>No hay miembros en esta categoría.</Text>}
+            ListEmptyComponent={<Text style={styles.empty}>No se encontraron miembros.</Text>}
           />
 
           <View style={styles.footer}>
             <TouchableOpacity style={styles.massiveSaveBtn} onPress={guardarAsistencia}>
-              <Text style={styles.saveBtnText}>Guardar Asistencia</Text>
+              <Text style={styles.saveBtnText}>Guardar Asistencia Completa</Text>
             </TouchableOpacity>
           </View>
         </View>
       </Modal>
 
-      {/* 4. MODAL CREAR/EDITAR ACTIVIDAD */}
+      {/* --- MODAL CREAR/EDITAR ACTIVIDAD --- */}
       <Modal visible={modalFormActividad} animationType="fade" transparent={true}>
         <View style={styles.modalCentered}>
           <View style={styles.modalView}>
@@ -313,13 +429,25 @@ export default function AttendanceScreen() {
               ))}
             </View>
 
-            <TouchableOpacity style={styles.dateBtn} onPress={() => setShowDatePicker(true)}>
-              <Ionicons name="calendar-outline" size={18} color="#555" />
-              <Text style={{ marginLeft: 8 }}>Fecha: {fecha.toLocaleDateString()}</Text>
-            </TouchableOpacity>
+            <View style={styles.rowPickers}>
+              <TouchableOpacity style={[styles.dateBtn, {flex: 1, marginRight: 5}]} onPress={() => setShowDatePicker(true)}>
+                <Ionicons name="calendar-outline" size={18} color="#555" />
+                <Text style={{ marginLeft: 8, fontSize: 13 }}>{fecha.toLocaleDateString()}</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity style={[styles.dateBtn, {flex: 1, marginLeft: 5}]} onPress={() => setShowTimePicker(true)}>
+                <Ionicons name="time-outline" size={18} color="#555" />
+                <Text style={{ marginLeft: 8, fontSize: 13 }}>
+                  {hora.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}
+                </Text>
+              </TouchableOpacity>
+            </View>
 
             {showDatePicker && (
               <DateTimePicker value={fecha} mode="date" display="default" onChange={(e, date) => { setShowDatePicker(false); if (date) setFecha(date); }} />
+            )}
+            {showTimePicker && (
+              <DateTimePicker value={hora} mode="time" display="default" onChange={(e, date) => { setShowTimePicker(false); if (date) setHora(date); }} />
             )}
 
             <View style={styles.btnRow}>
@@ -339,9 +467,22 @@ export default function AttendanceScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f5f5f5' },
-  card: { backgroundColor: 'white', padding: 15, marginHorizontal: 15, marginTop: 10, borderRadius: 10, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', elevation: 2 },
+  
+  // SectionList Cabeceras
+  sectionHeader: { fontSize: 18, fontWeight: 'bold', backgroundColor: '#f5f5f5', paddingHorizontal: 15, paddingVertical: 10, color: '#2196F3', marginTop: 5 },
+  
+  card: { backgroundColor: 'white', padding: 15, marginHorizontal: 15, marginTop: 8, borderRadius: 10, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', elevation: 2 },
   cardTitle: { fontSize: 16, fontWeight: 'bold', color: '#333' },
   cardSub: { fontSize: 13, color: 'gray', marginTop: 4 },
+  
+  // Badges (Pendiente / Realizada)
+  badge: { alignSelf: 'flex-start', marginTop: 8, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 },
+  badgePendiente: { backgroundColor: '#E3F2FD' },
+  badgeRealizada: { backgroundColor: '#E8F5E9' },
+  badgeText: { fontSize: 11, fontWeight: 'bold' },
+  badgeTextPendiente: { color: '#1976D2' },
+  badgeTextRealizada: { color: '#2E7D32' },
+
   fab: { position: 'absolute', right: 20, bottom: 20, backgroundColor: '#2196F3', width: 60, height: 60, borderRadius: 30, justifyContent: 'center', alignItems: 'center', elevation: 5 },
   empty: { textAlign: 'center', marginTop: 40, color: 'gray', paddingHorizontal: 20 },
   
@@ -349,7 +490,6 @@ const styles = StyleSheet.create({
   modalView: { width: '90%', backgroundColor: 'white', borderRadius: 15, padding: 20, elevation: 5, alignItems: 'center' },
   modalTitle: { fontSize: 20, fontWeight: 'bold', marginBottom: 15, textAlign: 'center' },
   
-  // Resumen / Detalles
   detailText: { fontSize: 15, marginBottom: 5, color: '#444' },
   statRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#eee' },
   actionButtonsRow: { flexDirection: 'row', justifyContent: 'space-between', width: '100%', marginTop: 10 },
@@ -357,13 +497,15 @@ const styles = StyleSheet.create({
   iconBtnOrange: { backgroundColor: '#FF9800', padding: 12, borderRadius: 8, justifyContent: 'center', alignItems: 'center', width: '20%' },
   mainActionBtn: { backgroundColor: '#4CAF50', padding: 12, borderRadius: 8, justifyContent: 'center', alignItems: 'center', width: '50%' },
 
-  // Pasar Lista Pantalla Completa
   attendanceContainer: { flex: 1, backgroundColor: '#fff' },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 15, borderBottomWidth: 1, borderBottomColor: '#eee', paddingTop: 20 },
   headerTitle: { fontSize: 18, fontWeight: 'bold' },
   
-  // Filtros horizontales
-  filterContainer: { paddingVertical: 10, paddingHorizontal: 15, borderBottomWidth: 1, borderBottomColor: '#eee', backgroundColor: '#fafafa' },
+  // Buscador
+  searchContainer: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#f0f0f0', marginHorizontal: 15, marginVertical: 10, paddingHorizontal: 15, borderRadius: 10, height: 45 },
+  searchInput: { flex: 1, fontSize: 16, color: '#333' },
+
+  filterContainer: { paddingVertical: 10, paddingHorizontal: 15, backgroundColor: '#fafafa' },
   filterChip: { paddingVertical: 8, paddingHorizontal: 16, borderRadius: 20, backgroundColor: '#e0e0e0', marginRight: 10 },
   filterChipActive: { backgroundColor: '#2196F3' },
   filterText: { color: '#555', fontWeight: 'bold' },
@@ -374,7 +516,6 @@ const styles = StyleSheet.create({
   footer: { padding: 15, borderTopWidth: 1, borderTopColor: '#eee', backgroundColor: '#fff' },
   massiveSaveBtn: { backgroundColor: '#4CAF50', padding: 15, borderRadius: 10, alignItems: 'center' },
 
-  // Inputs y botones de formularios
   input: { borderBottomWidth: 1, borderColor: '#ccc', marginBottom: 15, paddingVertical: 8, fontSize: 16, width: '100%' },
   label: { fontSize: 14, color: '#555', marginBottom: 8, fontWeight: 'bold', alignSelf: 'flex-start' },
   tagsContainer: { flexDirection: 'row', flexWrap: 'wrap', marginBottom: 15, justifyContent: 'center' },
@@ -382,10 +523,11 @@ const styles = StyleSheet.create({
   tagActive: { backgroundColor: '#2196F3' },
   tagText: { color: '#555', fontSize: 13 },
   tagTextActive: { color: 'white', fontWeight: 'bold' },
-  dateBtn: { flexDirection: 'row', padding: 12, backgroundColor: '#f9f9f9', borderRadius: 8, alignItems: 'center', justifyContent: 'center', marginBottom: 20, borderWidth: 1, borderColor: '#eee', width: '100%' },
+  rowPickers: { flexDirection: 'row', justifyContent: 'space-between', width: '100%', marginBottom: 20 },
+  dateBtn: { flexDirection: 'row', padding: 12, backgroundColor: '#f9f9f9', borderRadius: 8, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#eee' },
   btnRow: { flexDirection: 'row', justifyContent: 'space-between', width: '100%' },
-  cancelBtn: { flex: 1, backgroundColor: 'red', padding: 12, borderRadius: 8, marginRight: 10, alignItems: 'center' },
-  cancelBtnText: { color: '#f5f5f5', fontWeight: 'bold', fontSize: 16 },
+  cancelBtn: { flex: 1, backgroundColor: '#f44336', padding: 12, borderRadius: 8, marginRight: 10, alignItems: 'center' },
+  cancelBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 16 },
   saveBtn: { flex: 1, backgroundColor: '#2196F3', padding: 12, borderRadius: 8, alignItems: 'center' },
   saveBtnText: { color: 'white', fontWeight: 'bold', fontSize: 16 },
 });
