@@ -380,7 +380,7 @@ const styles = StyleSheet.create({
   modalView: { width: '90%', backgroundColor: 'white', borderRadius: 20, padding: 25, alignItems: 'center', elevation: 5 },
   modalTitle: { fontSize: 22, fontWeight: 'bold', marginBottom: 15, color: '#333' },
   input: { width: '100%', borderBottomWidth: 1, borderColor: '#ccc', marginBottom: 15, padding: 8, fontSize: 16 },
-  picker: { height: 50, width: '100%', backgroundColor: '#f9f9f9', marginBottom: 15 },
+  picker: { width: '100%', backgroundColor: '#f9f9f9', marginBottom: 15 },
   dateBtn: { padding: 12, backgroundColor: '#f0f0f0', borderRadius: 8, width: '100%', alignItems: 'center', marginBottom: 10 },
   modalActions: { flexDirection: 'row', marginTop: 20, justifyContent: 'space-between', width: '100%' },
   cancelBtn: { backgroundColor: '#f44336', borderRadius: 12, paddingVertical: 12, alignItems: 'center', justifyContent: 'center', flex: 1 },

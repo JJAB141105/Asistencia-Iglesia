@@ -38,7 +38,7 @@ export default function AttendanceScreen() {
 
   // Estados Pasar Lista
   const [listaMiembros, setListaMiembros] = useState([]);
-  const [filtroCategoriaLista, setFiltroCategoriaLista] = useState(4); 
+  const [filtroCategoriaLista, setFiltroCategoriaLista] = useState('todas'); 
   const [busquedaMiembro, setBusquedaMiembro] = useState(''); // Nuevo estado de búsqueda
 
   const cargarActividades = async () => {
@@ -94,6 +94,52 @@ export default function AttendanceScreen() {
     }));
   }, [actividades, filtroCategoriaActividad]);
 
+  // --- MOTOR DE SCORING Y CONDICIONES ---
+  const actualizarPuntuacionYCondicion = async () => {
+    try {
+      // 1. Buscamos el historial de los últimos 30 días uniendo miembros, asistencias y actividades
+      const estadisticas = await db.getAllAsync(`
+        SELECT 
+          m.id as id_miembro,
+          COUNT(a.id) as total_actividades,
+          SUM(asis.asistio) as total_asistencias
+        FROM miembros m
+        JOIN asistencias asis ON m.id = asis.id_miembro
+        JOIN actividades a ON asis.id_actividad = a.id
+        WHERE a.fecha >= date('now', '-30 days')
+        GROUP BY m.id
+      `);
+
+      // 2. Analizamos a cada miembro y calculamos su nuevo estatus
+      for (const stat of estadisticas) {
+        if (stat.total_actividades > 0) {
+          // Calculamos el porcentaje de 0 a 100
+          const porcentaje = (stat.total_asistencias / stat.total_actividades) * 100;
+          
+          let nuevaCondicion = 1; // Por defecto asumimos Activo
+          
+          if (porcentaje < 40) {
+            nuevaCondicion = 3; // ID 3: Critico
+          } 
+          if (porcentaje >= 40){
+            nuevaCondicion = 2; // ID 2: Pasivo
+          }
+          if (porcentaje >= 70) {
+            nuevaCondicion = 1; // ID 1: Activo
+          } 
+
+          // 3. Actualizamos el estatus del miembro en la base de datos
+          await db.runAsync(
+            'UPDATE miembros SET id_condicion = ? WHERE id = ?',
+            [nuevaCondicion, stat.id_miembro]
+          );
+        }
+      }
+      console.log("Scoring calculado y condiciones actualizadas correctamente.");
+    } catch (error) { 
+      console.error("Error al actualizar el Scoring:", error); 
+    }
+  };
 
   // --- 2. CRUD DE ACTIVIDADES ---
   const guardarActividad = async () => {
@@ -126,6 +172,7 @@ export default function AttendanceScreen() {
       { text: "Cancelar", style: "cancel" },
       { text: "Eliminar", style: "destructive", onPress: async () => {
           await db.runAsync(`DELETE FROM actividades WHERE id=?`, [actividadSeleccionada.id]);
+          actualizarPuntuacionYCondicion()
           setModalDetalles(false);
           cargarActividades();
         }
@@ -217,6 +264,9 @@ export default function AttendanceScreen() {
           [m.id_miembro, actividadSeleccionada.id, horaActual, m.asistio ? 1 : 0]
         );
       }
+
+      await actualizarPuntuacionYCondicion();
+
       Alert.alert("Listo", "Asistencia guardada exitosamente");
       setModalAsistencia(false);
       setModalDetalles(false);
@@ -226,7 +276,7 @@ export default function AttendanceScreen() {
 
   // Filtrado de miembros en la lista (Categoría + Buscador)
   const miembrosMostrados = listaMiembros.filter(m => {
-    const coincideCategoria = m.id_categoria === filtroCategoriaLista;
+    const coincideCategoria = filtroCategoriaLista === 'todas' ? true : m.id_categoria === filtroCategoriaLista;
     const nombreCompleto = `${m.nombre} ${m.apellido}`.toLowerCase();
     const coincideBusqueda = nombreCompleto.includes(busquedaMiembro.toLowerCase());
     return coincideCategoria && coincideBusqueda;
@@ -328,12 +378,12 @@ export default function AttendanceScreen() {
                     <Ionicons name="pencil" size={20} color="white" />
                   </TouchableOpacity>
                   <TouchableOpacity style={styles.mainActionBtn} onPress={abrirPasarLista}>
-                    <Text style={{color: 'white', fontWeight: 'bold'}}>Pasar Asistencia</Text>
+                    <Text style={{color: 'white', textAlign: 'center', fontWeight: 'bold'}}>Pasar Asistencia</Text>
                   </TouchableOpacity>
                 </View>
 
                 <TouchableOpacity style={{marginTop: 15}} onPress={() => setModalDetalles(false)}>
-                  <Text style={{color: 'white', backgroundColor: '#757575', paddingVertical: 10, paddingHorizontal: 20, borderRadius: 10, fontWeight: 'bold'}}>Cerrar</Text>
+                  <Text style={{color: 'white', backgroundColor: '#757575', paddingVertical: 13, paddingHorizontal: 20, borderRadius: 10, fontWeight: 'bold'}}>Cerrar</Text>
                 </TouchableOpacity>
               </>
             )}
@@ -374,6 +424,12 @@ export default function AttendanceScreen() {
           {/* Filtros horizontales por categoría */}
           <View style={styles.filterContainer}>
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <TouchableOpacity
+                style={[styles.filterChip, filtroCategoriaLista === 'todas' && styles.filterChipActive]}
+                onPress={() => setFiltroCategoriaLista('todas')}
+              >
+                <Text style={[styles.filterText, filtroCategoriaLista === 'todas' && styles.filterTextActive]}>Todos</Text>
+              </TouchableOpacity>
               {categoriasG.map(cat => (
                 <TouchableOpacity 
                   key={'filtro_lista_' + cat.id}
@@ -492,10 +548,10 @@ const styles = StyleSheet.create({
   
   detailText: { fontSize: 15, marginBottom: 5, color: '#444' },
   statRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#eee' },
-  actionButtonsRow: { flexDirection: 'row', justifyContent: 'space-between', width: '100%', marginTop: 10 },
+  actionButtonsRow: { flexDirection: 'row', justifyContent: 'center', width: '100%', marginTop: 10 },
   iconBtnRed: { backgroundColor: '#F44336', padding: 12, borderRadius: 8, justifyContent: 'center', alignItems: 'center', width: '20%' },
-  iconBtnOrange: { backgroundColor: '#FF9800', padding: 12, borderRadius: 8, justifyContent: 'center', alignItems: 'center', width: '20%' },
-  mainActionBtn: { backgroundColor: '#4CAF50', padding: 12, borderRadius: 8, justifyContent: 'center', alignItems: 'center', width: '50%' },
+  iconBtnOrange: { backgroundColor: '#FF9800', padding: 12, marginLeft: 8, borderRadius: 8, justifyContent: 'center', alignItems: 'center', width: '20%' },
+  mainActionBtn: { backgroundColor: '#4CAF50', padding: 12, marginLeft: 12, borderRadius: 8, justifyContent: 'center', alignItems: 'center', width: '50%' },
 
   attendanceContainer: { flex: 1, backgroundColor: '#fff' },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 15, borderBottomWidth: 1, borderBottomColor: '#eee', paddingTop: 20 },
