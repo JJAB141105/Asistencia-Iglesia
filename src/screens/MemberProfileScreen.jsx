@@ -301,6 +301,10 @@ export default function MemberProfileScreen({ route, navigation }) {
           <View style={styles.card}>
             <Text style={styles.cardTitle}>Histórico General (Desde ingreso)</Text>
             <View style={styles.rowBetween}>
+              <Text style={styles.statLabel}>Fecha de Ingreso:</Text>
+              <Text style={styles.statValue}>{miembro.fecha_ingreso}</Text>
+            </View>
+            <View style={styles.rowBetween}>
               <Text style={styles.statLabel}>Total Actividades:</Text>
               <Text style={styles.statValue}>{statsGlobales.total_actividades}</Text>
             </View>
