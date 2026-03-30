@@ -145,8 +145,10 @@ export default function AttendanceScreen() {
   const guardarActividad = async () => {
     if (!descripcion) return Alert.alert("Aviso", "Ingresa una descripción");
     
-    // Formatear para SQLite (Aseguramos ceros a la izquierda)
-    const fechaSql = fecha.toISOString().split('T')[0];
+    const year = fecha.getFullYear();
+    const month = (fecha.getMonth() + 1).toString().padStart(2, '0');
+    const day = fecha.getDate().toString().padStart(2, '0');
+    const fechaSql = `${year}-${month}-${day}`;
     const horasStr = hora.getHours().toString().padStart(2, '0');
     const minStr = hora.getMinutes().toString().padStart(2, '0');
     const horaSql = `${horasStr}:${minStr}:00`;
@@ -239,7 +241,7 @@ export default function AttendanceScreen() {
 
       const listaFormateada = miembros.map(m => ({ ...m, asistio: m.asistio === 1 }));
       setListaMiembros(listaFormateada);
-      setBusquedaMiembro(''); // Limpiamos buscador al abrir
+      setBusquedaMiembro('');
       setModalDetalles(false); 
       setModalAsistencia(true); 
     } catch (error) { console.error(error); }
