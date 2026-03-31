@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, ScrollView, Modal, TextInput, Alert } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, ScrollView, Modal, TextInput, Alert, Dimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Picker } from '@react-native-picker/picker';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import db from '../database/database';
+
+const NOMBRES_MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 
 export default function MemberProfileScreen({ route, navigation }) {
   const [miembro, setMiembro] = useState(route.params.miembro); 
@@ -17,6 +19,9 @@ export default function MemberProfileScreen({ route, navigation }) {
   const [historialSemanal, setHistorialSemanal] = useState([]);
   const [bitacora, setBitacora] = useState([]);
   
+  // Estado para el Calendario del mes actual
+  const [datosCalendario, setDatosCalendario] = useState({});
+
   // Filtros de bitácora
   const [filtroMes, setFiltroMes] = useState(new Date().getMonth() + 1 + '');
   const [filtroAnio, setFiltroAnio] = useState(new Date().getFullYear() + '');
@@ -30,6 +35,10 @@ export default function MemberProfileScreen({ route, navigation }) {
   const [condicion, setCondicion] = useState(1);
   const [showDatePicker, setShowDatePicker] = useState(false);
 
+  // Estados para el Modal del Calendario
+  const [modalActividadVisible, setModalActividadVisible] = useState(false);
+  const [diaSeleccionado, setDiaSeleccionado] = useState(null);
+
   useEffect(() => {
     cargarDatosPerfil();
   }, [filtroMes, filtroAnio, miembro.id]);
@@ -42,7 +51,7 @@ export default function MemberProfileScreen({ route, navigation }) {
       const mesActualStr = (new Date().getMonth() + 1).toString().padStart(2, '0');
       const anioActualStr = new Date().getFullYear().toString();
 
-      // 1. STATS DEL MES ACTUAL (Nueva tarjeta principal)
+      // 1. STATS DEL MES ACTUAL
       const mesActual = await db.getFirstAsync(`
         SELECT 
           COUNT(act.id) as total_actividades,
@@ -65,7 +74,7 @@ export default function MemberProfileScreen({ route, navigation }) {
         porcentaje: totalMes > 0 ? Math.round((asistioMes / totalMes) * 100) : 0
       });
 
-      // 2. STATS GLOBALES (Corregido para NO contar el futuro)
+      // 2. STATS GLOBALES
       const global = await db.getFirstAsync(`
         SELECT 
           COUNT(act.id) as total_actividades,
@@ -86,7 +95,7 @@ export default function MemberProfileScreen({ route, navigation }) {
         porcentaje: total > 0 ? Math.round((asistio / total) * 100) : 0
       });
 
-      // 3. HISTORIAL MENSUAL (Sin futuro)
+      // 3. HISTORIAL MENSUAL
       const meses = await db.getAllAsync(`
         SELECT 
           strftime('%Y-%m', act.fecha) as mes_anio,
@@ -121,7 +130,41 @@ export default function MemberProfileScreen({ route, navigation }) {
 
       setHistorialSemanal(semanas || []);
 
-      // 5. BITÁCORA DETALLADA
+      // 5. DATOS PARA EL CALENDARIO (Trae detalles para el modal)
+      const calData = await db.getAllAsync(`
+        SELECT 
+          date(act.fecha) as fecha_corta,
+          act.descripcion,
+          cat.nombre as categoria_nombre,
+          COALESCE(a.asistio, 0) as asistio
+        FROM actividades act
+        LEFT JOIN categorias cat ON act.id_categoria = cat.id
+        LEFT JOIN asistencias a ON act.id = a.id_actividad AND a.id_miembro = ?
+        WHERE strftime('%Y', act.fecha) = ? 
+          AND strftime('%m', act.fecha) = ?
+      `, [idM, anioActualStr, mesActualStr]);
+
+      const dictCalendario = {};
+      calData.forEach(row => {
+        const esFuturo = row.fecha_corta > hoyDateStr;
+        
+        if (!dictCalendario[row.fecha_corta]) {
+          dictCalendario[row.fecha_corta] = { 
+            estado: esFuturo ? 'futuro' : (row.asistio ? 'presente' : 'ausente'),
+            actividades: [] 
+          };
+        }
+        
+        dictCalendario[row.fecha_corta].actividades.push({
+          descripcion: row.descripcion || 'Sin tema',
+          categoria: row.categoria_nombre || 'Sin categoría',
+          asistio: row.asistio,
+          esFuturo
+        });
+      });
+      setDatosCalendario(dictCalendario);
+
+      // 6. BITÁCORA DETALLADA
       const mesBusqueda = filtroMes.padStart(2, '0');
       const detalles = await db.getAllAsync(`
         SELECT 
@@ -143,9 +186,116 @@ export default function MemberProfileScreen({ route, navigation }) {
     }
   };
 
-  // --- FUNCIONES DE EDICIÓN Y ELIMINACIÓN ---
+  const abrirDetallesDia = (fechaStr, datosDia) => {
+    if (datosDia && datosDia.actividades.length > 0) {
+      setDiaSeleccionado({ fecha: fechaStr, ...datosDia });
+      setModalActividadVisible(true);
+    }
+  };
+
+  // --- COMPONENTE DE CALENDARIO ---
+  const renderCalendarioMes = () => {
+    const hoy = new Date();
+    const anio = hoy.getFullYear();
+    const mes = hoy.getMonth();
+    const diasMes = new Date(anio, mes + 1, 0).getDate();
+    let primerDia = new Date(anio, mes, 1).getDay(); 
+    primerDia = primerDia === 0 ? 6 : primerDia - 1;
+
+    const semanas = [];
+    let semanaActual = Array(primerDia).fill(null); 
+    for (let dia = 1; dia <= diasMes; dia++) {
+      semanaActual.push(dia);
+      if (semanaActual.length === 7) {
+        semanas.push(semanaActual);
+        semanaActual = [];
+      }
+    }
+    if (semanaActual.length > 0) {
+      while (semanaActual.length < 7) semanaActual.push(null);
+      semanas.push(semanaActual);
+    }
+
+    const diasSemana = ['Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sá', 'Do'];
+
+    return (
+      <View style={styles.calendarContainer}>
+        <Text style={styles.calendarTitle}>{NOMBRES_MESES[mes]} {anio}</Text>
+        <View style={styles.calendarLegend}>
+          <View style={styles.legendItem}><View style={[styles.legendDot, {backgroundColor: '#F0F0F0'}]}/><Text style={styles.legendText}>Sin Act.</Text></View>
+          <View style={styles.legendItem}><View style={[styles.legendDot, {backgroundColor: '#4CAF50'}]}/><Text style={styles.legendText}>Asistió</Text></View>
+          <View style={styles.legendItem}><View style={[styles.legendDot, {backgroundColor: '#F44336'}]}/><Text style={styles.legendText}>Faltó</Text></View>
+          <View style={styles.legendItem}><View style={[styles.legendDot, {backgroundColor: '#2196F3'}]}/><Text style={styles.legendText}>Futuro</Text></View>
+        </View>
+        <View style={styles.calendarGrid}>
+          {diasSemana.map((d, index) => (
+            <View key={`header-${index}`} style={styles.calendarCell}>
+              <Text style={styles.calendarDayHeader}>{d}</Text>
+            </View>
+          ))}
+          {semanas.map((semana, sIdx) => (
+            semana.map((dia, dIdx) => {
+              if (!dia) return <View key={`empty-${sIdx}-${dIdx}`} style={styles.calendarCell} />;
+              
+              const fechaStr = `${anio}-${String(mes + 1).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
+              const datosDia = datosCalendario[fechaStr]; 
+              const esHoy = fechaStr === hoy.toISOString().split('T')[0];
+              
+              // Lógica de Renderizado del Día (Multicolor)
+              let RenderDia;
+              if (!datosDia || datosDia.actividades.length === 0) {
+                // Sin actividades
+                RenderDia = (
+                  <View style={[styles.dayCircle, { backgroundColor: '#F0F0F0' }, esHoy && styles.todayCircle]}>
+                    <Text style={[styles.calendarDayText, { color: '#333', fontWeight: esHoy ? 'bold' : 'normal' }]}>{dia}</Text>
+                  </View>
+                );
+              } else if (datosDia.actividades.length === 1) {
+                // 1 Actividad (Color sólido)
+                const act = datosDia.actividades[0];
+                let bgColor = act.esFuturo ? '#2196F3' : (act.asistio ? '#4CAF50' : '#F44336');
+                RenderDia = (
+                  <View style={[styles.dayCircle, { backgroundColor: bgColor }, esHoy && styles.todayCircle]}>
+                    <Text style={[styles.calendarDayText, { color: 'white', fontWeight: esHoy ? 'bold' : 'normal' }]}>{dia}</Text>
+                  </View>
+                );
+              } else {
+                // Múltiples Actividades (Dividir el círculo)
+                RenderDia = (
+                  <View style={[styles.dayCircle, { flexDirection: 'row', overflow: 'hidden' }, esHoy && styles.todayCircle]}>
+                    {datosDia.actividades.map((act, index) => {
+                      let bgColor = act.esFuturo ? '#2196F3' : (act.asistio ? '#4CAF50' : '#F44336');
+                      return <View key={index} style={{ flex: 1, backgroundColor: bgColor }} />
+                    })}
+                    {/* Número sobrepuesto y centrado con sombra para legibilidad */}
+                    <View style={{...StyleSheet.absoluteFillObject, justifyContent: 'center', alignItems: 'center'}}>
+                      <Text style={[styles.calendarDayText, { color: 'white', fontWeight: 'bold', textShadowColor: 'rgba(0, 0, 0, 0.7)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 2 }]}>
+                        {dia}
+                      </Text>
+                    </View>
+                  </View>
+                );
+              }
+              
+              return (
+                <TouchableOpacity 
+                  key={`day-${sIdx}-${dIdx}`} 
+                  style={styles.calendarCell}
+                  onPress={() => abrirDetallesDia(fechaStr, datosDia)}
+                  activeOpacity={datosDia ? 0.6 : 1}
+                >
+                  {RenderDia}
+                </TouchableOpacity>
+              );
+            })
+          ))}
+        </View>
+      </View>
+    );
+  };
+
   const eliminarMiembro = () => {
-    Alert.alert("Confirmar Eliminación", `¿Estás seguro de que deseas eliminar a ${miembro.nombre}? Esta acción no se puede deshacer.`, [
+    Alert.alert("Confirmar", `¿Eliminar a ${miembro.nombre}? Esta acción no se puede deshacer.`, [
       { text: "Cancelar", style: "cancel" },
       { text: "Eliminar", style: "destructive", onPress: async () => {
           try {
@@ -201,9 +351,7 @@ export default function MemberProfileScreen({ route, navigation }) {
       setMiembro(miembroActualizado);
       setModalVisibleEdicion(false);
       Alert.alert("Éxito", "Datos actualizados correctamente.");
-    } catch (error) { 
-      console.error(error); 
-    }
+    } catch (error) { console.error(error); }
   };
 
   const getStatusColor = (condicionNombre) => {
@@ -213,14 +361,10 @@ export default function MemberProfileScreen({ route, navigation }) {
     return '#757575';
   };
 
-  // Función de apoyo para la bitácora
   const getBadgeVisuals = (item) => {
     const hoyDateStr = new Date().toISOString().split('T')[0];
-    const esFuturo = item.fecha > hoyDateStr;
-
-    if (esFuturo) {
-      return { text: 'Pendiente', color: '#9E9E9E', bg: '#F5F5F5' };
-    }
+    const esFuturo = (item.fecha || item.esFuturo) && (item.fecha > hoyDateStr || item.esFuturo);
+    if (esFuturo) return { text: 'Pendiente', color: '#9E9E9E', bg: '#F5F5F5' };
     return item.asistio 
       ? { text: 'Presente', color: '#4CAF50', bg: '#E8F5E9' }
       : { text: 'Ausente', color: '#F44336', bg: '#FFEBEE' };
@@ -257,27 +401,25 @@ export default function MemberProfileScreen({ route, navigation }) {
       </View>
 
       <View style={styles.tabsContainer}>
-        <TouchableOpacity style={[styles.tab, tabActual === 'resumen' && styles.tabActive]} onPress={() => setTabActual('resumen')}>
-          <Text style={[styles.tabText, tabActual === 'resumen' && styles.tabTextActive]}>Resumen</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={[styles.tab, tabActual === 'meses' && styles.tabActive]} onPress={() => setTabActual('meses')}>
-          <Text style={[styles.tabText, tabActual === 'meses' && styles.tabTextActive]}>Meses</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={[styles.tab, tabActual === 'semanas' && styles.tabActive]} onPress={() => setTabActual('semanas')}>
-          <Text style={[styles.tabText, tabActual === 'semanas' && styles.tabTextActive]}>Semanas</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={[styles.tab, tabActual === 'bitacora' && styles.tabActive]} onPress={() => setTabActual('bitacora')}>
-          <Text style={[styles.tabText, tabActual === 'bitacora' && styles.tabTextActive]}>Bitácora</Text>
-        </TouchableOpacity>
+        {['resumen', 'meses', 'semanas', 'bitacora'].map((tab) => (
+          <TouchableOpacity 
+            key={tab} 
+            style={[styles.tab, tabActual === tab && styles.tabActive]} 
+            onPress={() => setTabActual(tab)}
+          >
+            <Text style={[styles.tabText, tabActual === tab && styles.tabTextActive]}>
+              {tab.charAt(0).toUpperCase() + tab.slice(1)}
+            </Text>
+          </TouchableOpacity>
+        ))}
       </View>
 
-      {/* CONTENIDO: RESUMEN */}
+      {/* CONTENIDO SEGÚN TAB */}
       {tabActual === 'resumen' && statsGlobales && statsMesActual && (
         <ScrollView style={styles.content}>
-          
-          {/* Tarjeta Principal: Mes Actual */}
-          <View style={[styles.card, { borderColor: '#2196F3', borderWidth: 1 }]}>
-            <Text style={styles.cardTitle}>Rendimiento del Mes</Text>
+          {/* Tarjeta Rendimiento del Mes */}
+          <View style={[styles.card, { borderColor: 'transparent', borderWidth: 1 }]}>
+            <Text style={styles.cardTitle}>Rendimiento del Mes Actual</Text>
             <View style={{alignItems: 'center', marginVertical: 20}}>
               <View style={[styles.circleGraph, {borderColor: statsMesActual.porcentaje >= 70 ? '#4CAF50' : (statsMesActual.porcentaje >= 40 ? '#FF9800' : '#F44336')}]}>
                 <Text style={styles.circlePercentage}>{statsMesActual.porcentaje}%</Text>
@@ -297,42 +439,47 @@ export default function MemberProfileScreen({ route, navigation }) {
             </View>
           </View>
 
-          {/* Tarjeta Secundaria: Histórico Global */}
+          {/* Tarjeta Datos Personales */}
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>Histórico General (Desde ingreso)</Text>
+            <Text style={styles.cardTitle}>Datos Personales</Text>
+            <View style={styles.rowBetween}>
+              <Text style={styles.statLabel}>Teléfono:</Text>
+              <Text style={styles.statValue}>{miembro.telefono || 'No registrado'}</Text>
+            </View>
+            <View style={styles.rowBetween}>
+              <Text style={styles.statLabel}>Fecha de Nacimiento:</Text>
+              <Text style={styles.statValue}>{miembro.fecha_nacimiento}</Text>
+            </View>
             <View style={styles.rowBetween}>
               <Text style={styles.statLabel}>Fecha de Ingreso:</Text>
               <Text style={styles.statValue}>{miembro.fecha_ingreso}</Text>
+            </View>
+          </View>
+
+          {/* Tarjeta Resumen Global */}
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Resumen Global (Desde ingreso)</Text>
+            <View style={{alignItems: 'center', marginVertical: 20}}>
+              <View style={[styles.circleGraph, {borderColor: statsGlobales.porcentaje >= 70 ? '#4CAF50' : (statsGlobales.porcentaje >= 40 ? '#FF9800' : '#F44336')}]}>
+                <Text style={styles.circlePercentage}>{statsGlobales.porcentaje}%</Text>
+              </View>
             </View>
             <View style={styles.rowBetween}>
               <Text style={styles.statLabel}>Total Actividades:</Text>
               <Text style={styles.statValue}>{statsGlobales.total_actividades}</Text>
             </View>
             <View style={styles.rowBetween}>
-              <Text style={styles.statLabel}>Asistencias Totales:</Text>
+              <Text style={styles.statLabel}>Asistencias:</Text>
               <Text style={[styles.statValue, {color: '#4CAF50'}]}>{statsGlobales.asistencias}</Text>
             </View>
             <View style={styles.rowBetween}>
-              <Text style={styles.statLabel}>Porcentaje General:</Text>
-              <Text style={[styles.statValue, {color: statsGlobales.porcentaje >= 70 ? '#4CAF50' : '#F44336'}]}>{statsGlobales.porcentaje}%</Text>
-            </View>
-          </View>
-
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>Datos de Contacto</Text>
-            <View style={styles.rowBetween}>
-              <Text style={styles.statLabel}>Teléfono:</Text>
-              <Text style={styles.statValue}>{miembro.telefono || 'No registrado'}</Text>
-            </View>
-            <View style={styles.rowBetween}>
-              <Text style={styles.statLabel}>Nacimiento:</Text>
-              <Text style={styles.statValue}>{miembro.fecha_nacimiento}</Text>
+              <Text style={styles.statLabel}>Faltas:</Text>
+              <Text style={[styles.statValue, {color: '#F44336'}]}>{statsGlobales.inasistencias}</Text>
             </View>
           </View>
         </ScrollView>
       )}
 
-      {/* CONTENIDO: HISTORIAL MENSUAL */}
       {tabActual === 'meses' && (
         <FlatList
           data={historialMensual}
@@ -357,13 +504,13 @@ export default function MemberProfileScreen({ route, navigation }) {
         />
       )}
 
-      {/* CONTENIDO: HISTORIAL SEMANAL */}
       {tabActual === 'semanas' && (
         <FlatList
           data={historialSemanal}
           keyExtractor={(item, index) => index.toString()}
           contentContainerStyle={{padding: 15}}
-          ListEmptyComponent={<Text style={{textAlign: 'center', marginTop: 20, color: 'gray'}}>No hay actividades registradas este mes.</Text>}
+          ListHeaderComponent={renderCalendarioMes} 
+          ListEmptyComponent={<Text style={{textAlign: 'center', marginTop: 20, color: 'gray'}}>No hay historial disponible aún.</Text>}
           renderItem={({ item, index }) => {
             const pct = item.total_acts > 0 ? Math.round((item.asistencias / item.total_acts) * 100) : 0;
             return (
@@ -385,25 +532,36 @@ export default function MemberProfileScreen({ route, navigation }) {
         />
       )}
 
-      {/* CONTENIDO: BITÁCORA DETALLADA */}
       {tabActual === 'bitacora' && (
         <View style={{flex: 1}}>
           <View style={styles.filtersRow}>
-            <View style={styles.pickerContainer}>
-              <Picker selectedValue={filtroMes} onValueChange={(val) => setFiltroMes(val)}>
-                <Picker.Item label="Enero" value="1" /><Picker.Item label="Febrero" value="2" />
-                <Picker.Item label="Marzo" value="3" /><Picker.Item label="Abril" value="4" />
-                <Picker.Item label="Mayo" value="5" /><Picker.Item label="Junio" value="6" />
-                <Picker.Item label="Julio" value="7" /><Picker.Item label="Agosto" value="8" />
-                <Picker.Item label="Septiembre" value="9" /><Picker.Item label="Octubre" value="10" />
-                <Picker.Item label="Noviembre" value="11" /><Picker.Item label="Diciembre" value="12" />
-              </Picker>
-            </View>
-            <View style={styles.pickerContainer}>
-              <Picker selectedValue={filtroAnio} onValueChange={(val) => setFiltroAnio(val)}>
-                <Picker.Item label="2026" value="2026" />
-                <Picker.Item label="2025" value="2025" />
-              </Picker>
+            <View style={[styles.pickerContainer, { flexDirection: 'row', alignItems: 'center' }]}>  
+
+              {/* Filtro Mes */}
+              <View style={{ flex: 1 }}>
+                <Picker selectedValue={filtroMes} onValueChange={(val) => setFiltroMes(val)}>
+                  {NOMBRES_MESES.map((mes, index) => (
+                    <Picker.Item key={index} label={mes} value={(index + 1).toString()} />
+                  ))}
+                </Picker>
+              </View>
+              <View style={{ width: 10 }}></View>
+              {/* Filtro Año */}
+              <View style={{ flex: 1 }}>
+                <Picker selectedValue={filtroAnio} onValueChange={(val) => setFiltroAnio(val)}>
+                  {(() => {
+                    const anioActual = new Date().getFullYear();
+                    const anioInicio = 2026;
+                    const anios = [];
+                    for (let a = anioActual; a >= anioInicio; a--) {
+                      anios.push(a);
+                    }
+                    return anios.map((anio) => (
+                      <Picker.Item key={anio} label={anio.toString()} value={anio.toString()} />
+                    ));
+                  })()}
+                </Picker>
+              </View>
             </View>
           </View>
 
@@ -432,6 +590,46 @@ export default function MemberProfileScreen({ route, navigation }) {
         </View>
       )}
 
+      {/* MODAL DETALLE DE ACTIVIDAD DEL CALENDARIO */}
+      <Modal 
+        visible={modalActividadVisible} 
+        animationType='fade' 
+        transparent={true}
+        onRequestClose={() => setModalActividadVisible(false)} // Soporta botón atrás en Android
+      >
+        <View style={styles.modalCentered}>
+          <View style={[styles.modalView, { padding: 20 }]}>
+            {/* BOTÓN CERRAR (X) */}
+            <TouchableOpacity 
+              style={styles.closeIcon} 
+              onPress={() => setModalActividadVisible(false)}
+            >
+              <Ionicons name="close" size={28} color="#777" />
+            </TouchableOpacity>
+
+            <Text style={styles.modalTitle}>Detalles del Día</Text>
+            {diaSeleccionado && <Text style={{marginBottom: 15, color: '#555'}}>{diaSeleccionado.fecha}</Text>}
+            
+            <ScrollView style={{width: '100%', maxHeight: 300}}>
+              {diaSeleccionado?.actividades.map((act, idx) => {
+                const visuals = getBadgeVisuals(act);
+                return (
+                  <View key={idx} style={[styles.cardRow, {borderLeftWidth: 4, borderLeftColor: visuals.color, padding: 10, elevation: 0, backgroundColor: '#f9f9f9', marginBottom: 8}]}>
+                    <View style={{flex: 1}}>
+                      <Text style={{fontWeight: 'bold', fontSize: 14}}>{act.descripcion}</Text>
+                      <Text style={{color: '#666', fontSize: 12}}>{act.categoria}</Text>
+                    </View>
+                    <View style={[styles.badge, {backgroundColor: visuals.bg, paddingVertical: 3, paddingHorizontal: 8}]}>
+                      <Text style={{color: visuals.color, fontWeight: 'bold', fontSize: 10}}>{visuals.text}</Text>
+                    </View>
+                  </View>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
       {/* MODAL DE EDICIÓN */}
       <Modal visible={modalVisibleEdicion} animationType='slide' transparent={true}>
         <View style={styles.modalCentered}>
@@ -439,24 +637,11 @@ export default function MemberProfileScreen({ route, navigation }) {
             <Text style={styles.modalTitle}>Editar Miembro</Text>
             <TextInput placeholder="Nombre" style={styles.input} value={nombre} onChangeText={setNombre} />
             <TextInput placeholder="Apellido" style={styles.input} value={apellido} onChangeText={setApellido} />
-            <TextInput placeholder="Teléfono" style={styles.input} value={telefono} onChangeText={setTelefono} keyboardType="phone-pad" />
-            
-            <Picker selectedValue={condicion} onValueChange={(itemValue) => setCondicion(itemValue)} style={styles.pickerModal} >
-              <Picker.Item label="Activo" value={1} />
-              <Picker.Item label="Pasivo" value={2} />
-              <Picker.Item label="Crítico" value={3} />
-            </Picker>
-
-            <TouchableOpacity style={styles.dateBtn} onPress={() => setShowDatePicker(true)}>
-              <Text>Nacimiento: {fechaNacimiento.toLocaleDateString()}</Text>
-            </TouchableOpacity>
-            {showDatePicker && (<DateTimePicker value={fechaNacimiento} mode="date" display="default" onChange={(e, date) => { setShowDatePicker(false); if (date) setFechaNacimiento(date); }} />)}
             
             <View style={styles.modalActions}>
               <TouchableOpacity style={styles.cancelBtn} onPress={() => setModalVisibleEdicion(false)}>
                 <Text style={styles.cancelBtnText}>Cancelar</Text>
               </TouchableOpacity>
-              <View style={{ width: 15 }} />
               <TouchableOpacity style={styles.saveBtn} onPress={actualizarMiembro}>
                 <Text style={styles.saveBtnText}>Guardar</Text>
               </TouchableOpacity>
@@ -464,7 +649,6 @@ export default function MemberProfileScreen({ route, navigation }) {
           </View>
         </View>
       </Modal>
-
     </View>
   );
 }
@@ -479,8 +663,8 @@ const styles = StyleSheet.create({
   avatarText: { fontSize: 28, fontWeight: 'bold', color: '#2196F3' },
   headerName: { fontSize: 22, fontWeight: 'bold', color: 'white' },
   headerSubtitle: { fontSize: 14, color: '#E3F2FD', marginTop: 2, marginBottom: 10 },
-  statusBadge: { paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12 },
-  statusBadgeText: { color: 'white', fontSize: 12, fontWeight: 'bold' },
+  statusBadge: { paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12, width: '100%', alignItems: 'center', justifyContent: 'center' },
+  statusBadgeText: { color: 'white', fontSize: 15, fontWeight: 'bold' },
   
   tabsContainer: { flexDirection: 'row', backgroundColor: 'white', elevation: 2 },
   tab: { flex: 1, paddingVertical: 15, alignItems: 'center', borderBottomWidth: 3, borderBottomColor: 'transparent' },
@@ -500,19 +684,31 @@ const styles = StyleSheet.create({
 
   cardRow: { backgroundColor: 'white', padding: 15, borderRadius: 10, marginBottom: 10, flexDirection: 'row', alignItems: 'center', elevation: 1 },
   monthText: { fontSize: 16, fontWeight: 'bold', width: 80, textTransform: 'capitalize' },
-  barBackground: { height: 12, backgroundColor: '#eee', borderRadius: 6, overflow: 'hidden' },
+  barBackground: { height: 12, backgroundColor: '#eee', borderRadius: 6, overflow: 'hidden', flex: 1 },
   barFill: { height: '100%', borderRadius: 6 },
   
   filtersRow: { flexDirection: 'row', padding: 10, backgroundColor: 'white', elevation: 1 },
   pickerContainer: { flex: 1, backgroundColor: '#f9f9f9', borderRadius: 8, marginHorizontal: 5, borderWidth: 1, borderColor: '#ddd' },
   badge: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12 },
 
+  calendarContainer: { backgroundColor: 'white', padding: 15, borderRadius: 12, elevation: 2, marginBottom: 20 },
+  calendarTitle: { fontSize: 18, fontWeight: 'bold', color: '#333', textAlign: 'center', marginBottom: 10, textTransform: 'capitalize' },
+  calendarLegend: { flexDirection: 'row', justifyContent: 'space-around', marginBottom: 15, flexWrap: 'wrap' },
+  legendItem: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 5 },
+  legendDot: { width: 12, height: 12, borderRadius: 6, marginRight: 5 },
+  legendText: { fontSize: 12, color: '#555' },
+  calendarGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
+  calendarCell: { width: '13%', alignItems: 'center', marginVertical: 4 },
+  calendarDayHeader: { fontSize: 12, fontWeight: 'bold', color: '#888', marginBottom: 5 },
+  dayCircle: { width: 32, height: 32, borderRadius: 16, justifyContent: 'center', alignItems: 'center' },
+  todayCircle: { borderWidth: 2, borderColor: '#333' },
+  calendarDayText: { fontSize: 14 },
+
   modalCentered: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: 'rgba(0,0,0,0.6)' },
   modalView: { width: '90%', backgroundColor: 'white', borderRadius: 20, padding: 25, alignItems: 'center', elevation: 5 },
+  closeIcon: { position: 'absolute', top: 15, right: 15, zIndex: 1 },
   modalTitle: { fontSize: 22, fontWeight: 'bold', marginBottom: 15, color: '#333' },
   input: { width: '100%', borderBottomWidth: 1, borderColor: '#ccc', marginBottom: 15, padding: 8, fontSize: 16 },
-  pickerModal: { width: '100%', backgroundColor: '#f9f9f9', marginBottom: 15 },
-  dateBtn: { padding: 12, backgroundColor: '#f0f0f0', borderRadius: 8, width: '100%', alignItems: 'center', marginBottom: 10 },
   modalActions: { flexDirection: 'row', marginTop: 20, justifyContent: 'space-between', width: '100%' },
   cancelBtn: { backgroundColor: '#f44336', borderRadius: 12, paddingVertical: 12, alignItems: 'center', justifyContent: 'center', flex: 1 },
   cancelBtnText: { color: 'white', fontWeight: 'bold', fontSize: 16 },
