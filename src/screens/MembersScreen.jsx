@@ -9,6 +9,8 @@ export default function MembersScreen({ navigation }) {
   const [miembros, setMiembros] = useState([]);
   const [categorias, setCategorias] = useState([{ id: 'todas', nombre: 'Todas' }]);
   const [filtroCategoria, setFiltroCategoria] = useState('todas');
+  // Estado para el buscador
+  const [busquedaMiembro, setBusquedaMiembro] = useState('');
   
   const [modalVisible, setModalVisible] = useState(false);
   // Estados para el formulario
@@ -84,9 +86,13 @@ export default function MembersScreen({ navigation }) {
     return '#757575';
   };
 
-  const miembrosFiltrados = filtroCategoria === 'todas' 
-    ? miembros 
-    : miembros.filter(m => m.id_categoria === filtroCategoria);
+  // Filtrado por categoría y búsqueda
+  const miembrosFiltrados = miembros.filter(m => {
+    const coincideCategoria = filtroCategoria === 'todas' ? true : m.id_categoria === filtroCategoria;
+    const nombreCompleto = `${m.nombre} ${m.apellido}`.toLowerCase();
+    const coincideBusqueda = nombreCompleto.includes(busquedaMiembro.toLowerCase());
+    return coincideCategoria && coincideBusqueda;
+  });
 
   return (
     <View style={styles.container}>
@@ -112,6 +118,22 @@ export default function MembersScreen({ navigation }) {
             );
           })}
         </ScrollView>
+      </View>
+
+      {/* Buscador de Miembros */}
+      <View style={styles.searchContainer}>
+        <Ionicons name="search" size={20} color="#888" style={{marginRight: 10}} />
+        <TextInput 
+          style={styles.searchInput}
+          placeholder="Buscar por nombre o apellido..."
+          value={busquedaMiembro}
+          onChangeText={setBusquedaMiembro}
+        />
+        {busquedaMiembro.length > 0 && (
+          <TouchableOpacity onPress={() => setBusquedaMiembro('')}>
+            <Ionicons name="close-circle" size={20} color="#888" />
+          </TouchableOpacity>
+        )}
       </View>
 
       {/* LISTA DE MIEMBROS */}
@@ -172,6 +194,8 @@ export default function MembersScreen({ navigation }) {
 }
 
 const styles = StyleSheet.create({
+  searchContainer: { flexDirection: 'row', alignItems: 'center', backgroundColor: 'white', marginHorizontal: 15, marginVertical: 10, paddingHorizontal: 15, borderRadius: 20, height: 45 },
+  searchInput: { flex: 1, fontSize: 16, color: '#333' },
   container: { flex: 1, backgroundColor: '#f0f4f7' },
   filterContainer: { backgroundColor: 'white', paddingVertical: 10, paddingHorizontal: 5, elevation: 2 },
   filterChip: { backgroundColor: '#e0e0e0', paddingHorizontal: 18, paddingVertical: 8, borderRadius: 20, marginHorizontal: 5 },

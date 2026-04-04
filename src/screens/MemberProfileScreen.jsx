@@ -176,8 +176,9 @@ export default function MemberProfileScreen({ route, navigation }) {
         LEFT JOIN asistencias a ON act.id = a.id_actividad AND a.id_miembro = ?
         WHERE strftime('%Y', act.fecha) = ? 
           AND strftime('%m', act.fecha) = ?
+          AND date(act.fecha) >= date(?)
         ORDER BY act.fecha DESC
-      `, [idM, filtroAnio, mesBusqueda]);
+      `, [idM, filtroAnio, mesBusqueda, miembro.fecha_ingreso]);
       
       setBitacora(detalles || []);
 

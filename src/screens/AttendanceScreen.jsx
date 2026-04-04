@@ -205,24 +205,39 @@ export default function AttendanceScreen() {
   const abrirDetalles = async (actividad) => {
     setActividadSeleccionada(actividad);
     try {
-      const miembros = await db.getAllAsync('SELECT id, id_categoria FROM miembros');
+      // Solo miembros cuya fecha_ingreso sea menor o igual a la fecha de la actividad
+      const miembros = await db.getAllAsync('SELECT id, id_categoria FROM miembros WHERE date(fecha_ingreso) <= date(?)', [actividad.fecha]);
       const asistencias = await db.getAllAsync('SELECT id_miembro, asistio FROM asistencias WHERE id_actividad = ?', [actividad.id]);
-      
+
       const mapaAsis = {};
       asistencias.forEach(a => mapaAsis[a.id_miembro] = a.asistio);
 
       const stats = { 
-        1: { total: 0, asis: 0, nombre: 'Niños' }, 2: { total: 0, asis: 0, nombre: 'Adolescentes' }, 
-        3: { total: 0, asis: 0, nombre: 'Jóvenes' }, 4: { total: 0, asis: 0, nombre: 'Adultos' } 
+        1: { total: 0, asis: 0, nombre: 'Niños' },
+        2: { total: 0, asis: 0, nombre: 'Adolescentes' },
+        3: { total: 0, asis: 0, nombre: 'Jóvenes' },
+        4: { total: 0, asis: 0, nombre: 'Adultos' },
+        total: { total: 0, asis: 0, nombre: 'Total' }
       };
 
       miembros.forEach(m => {
         if(stats[m.id_categoria]) {
           stats[m.id_categoria].total++;
-          if(mapaAsis[m.id] === 1) stats[m.id_categoria].asis++;
+          stats.total.total++;
+          if(mapaAsis[m.id] === 1) {
+            stats[m.id_categoria].asis++;
+            stats.total.asis++;
+          }
         }
       });
-      setEstadisticas(Object.values(stats));
+      // Mostrar primero los grupos y luego el total
+      setEstadisticas([
+        stats[1],
+        stats[2],
+        stats[3],
+        stats[4],
+        stats.total
+      ]);
       setModalDetalles(true);
     } catch (error) { console.error(error); }
   };
@@ -230,14 +245,16 @@ export default function AttendanceScreen() {
   // --- 4. PASAR LISTA COMPLETA ---
   const abrirPasarLista = async () => {
     try {
+      // Solo miembros cuya fecha_ingreso sea menor o igual a la fecha de la actividad
       const miembros = await db.getAllAsync(`
         SELECT m.id as id_miembro, m.nombre, m.apellido, m.id_categoria,
                MAX(COALESCE(asist.asistio, 0)) as asistio
         FROM miembros m
         LEFT JOIN asistencias asist ON m.id = asist.id_miembro AND asist.id_actividad = ?
+        WHERE date(m.fecha_ingreso) <= date(?)
         GROUP BY m.id
         ORDER BY m.nombre ASC
-      `, [actividadSeleccionada.id]);
+      `, [actividadSeleccionada.id, actividadSeleccionada.fecha]);
 
       const listaFormateada = miembros.map(m => ({ ...m, asistio: m.asistio === 1 }));
       setListaMiembros(listaFormateada);
